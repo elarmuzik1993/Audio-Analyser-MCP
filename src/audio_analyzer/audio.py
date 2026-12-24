@@ -13,6 +13,9 @@ MAX_VALUES = 400_000_000
 CONTEXT = 64
 # Seconds an MP3's stated length may be off, since many files only allow a guess.
 MP3_SLACK = 0.5
+# Samples an MP3 encoder and decoder add at the start, which RX leaves out: 576
+# from the encoder, 529 from the decoder.
+ENCODER_DELAY, DECODER_DELAY = 576, 529
 MPEG1_KBPS = (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
 MPEG2_KBPS = (8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
 
@@ -49,8 +52,10 @@ def load(path: str, start: float = 0, end: float | None = None) -> Clip:
 
 def _read(f: sf.SoundFile, start: float, end: float | None) -> Clip:
     rate = f.samplerate
-    duration = f.frames / rate
-    if not f.frames:
+    raw = Path(f.name).read_bytes() if f.format == "MP3" else None
+    skip = _mp3_lead_in(raw) if raw else 0  # the reader's frames before 0 s
+    duration = max(0, f.frames - skip) / rate
+    if not duration:
         raise AudioError("The file has no audio in it.")
     if end is None or end > duration:
         end = duration
@@ -65,7 +70,7 @@ def _read(f: sf.SoundFile, start: float, end: float | None) -> Clip:
         raise AudioError(
             "That is too much audio to measure at once. Pass a shorter start and end."
         )
-    music = _mp3_seconds(Path(f.name)) if f.format == "MP3" else duration
+    music = _mp3_seconds(raw) if raw else duration
     if music > duration + MP3_SLACK:
         raise AudioError(
             "This MP3 doesn't store its length correctly, so part of it would be "
@@ -73,10 +78,11 @@ def _read(f: sf.SoundFile, start: float, end: float | None) -> Clip:
         )
     lead = min(CONTEXT, first)
     count = lead + last - first + CONTEXT
-    padded = _frames(f, first - lead, count)
+    at = skip + first - lead
+    padded = _frames(f, at, count)
     if not len(padded):
         # The reader gives up on data after the music, so stop where that begins.
-        padded = _frames(f, first - lead, round(music * rate) - (first - lead))
+        padded = _frames(f, at, round(music * rate) - at)
     data = padded[lead : lead + last - first]
     missing = last - first - len(data)
     if len(data) and 0 < missing <= MP3_SLACK * rate and f.format == "MP3":
@@ -101,13 +107,33 @@ def _frames(f: sf.SoundFile, first: int, count: int) -> np.ndarray:
         return np.empty((0, f.channels), np.float32)
 
 
-def _mp3_seconds(file: Path) -> float:
+def _mp3_start(raw: bytes) -> int:
+    """Where the MP3's frames begin, after an ID3 tag if there is one."""
+    if raw[:3] != b"ID3" or len(raw) <= 10:
+        return 0
+    a, b, c, d = raw[6:10]
+    return 10 + (a << 21 | b << 14 | c << 7 | d)
+
+
+def _mp3_lead_in(raw: bytes) -> int:
+    """Samples of encoder and decoder delay that the reader leaves in. It removes
+    the delay stated in the encoder's tag, and nothing when there is no tag."""
+    i = _mp3_start(raw)
+    head = raw[i : i + 200]
+    tag = max(head.find(b"Xing"), head.find(b"Info"))
+    if tag < 0:
+        return ENCODER_DELAY + DECODER_DELAY
+    # The tag's optional fields: frame count, size, seek table and quality.
+    fields = int.from_bytes(head[tag + 4 : tag + 8], "big")
+    sizes = (4, 4, 100, 4)
+    encoder = i + tag + 8 + sum(n for k, n in enumerate(sizes) if fields >> k & 1)
+    stated = int.from_bytes(raw[encoder + 21 : encoder + 23], "big") >> 4
+    return max(0, ENCODER_DELAY - stated)
+
+
+def _mp3_seconds(raw: bytes) -> float:
     """Length found by walking the MP3's frames, up to the first break in them."""
-    raw = file.read_bytes()
-    i = 0
-    if raw[:3] == b"ID3" and len(raw) > 10:
-        a, b, c, d = raw[6:10]
-        i = 10 + (a << 21 | b << 14 | c << 7 | d)
+    i = _mp3_start(raw)
     seconds = 0.0
     while i + 4 <= len(raw):
         sync, info, rates, _ = raw[i : i + 4]

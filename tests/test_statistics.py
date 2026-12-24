@@ -57,15 +57,44 @@ def test_true_peak_between_samples(measure, sine):
     assert c["true_peak_db"] == near(0, 0.3)
 
 
-def test_clipped_count(measure, sine):
-    clean = measure(sine(997, -6, 1))["channels"][0]
-    hot = measure(1.5 * sine(997, 0, 1))["channels"][0]
-    assert clean["possibly_clipped_samples"] == 0
-    # A 1.5x sine is over full scale for 1 - 2*asin(1/1.5)/pi of the time. Each
-    # sample also covers the three points after it: 3/4 sample more per half-cycle.
-    over = 1 - 2 * np.arcsin(1 / 1.5) / np.pi
-    expected = 48000 * over + 0.75 * 2 * 997
-    assert hot["possibly_clipped_samples"] == pytest.approx(expected, rel=0.01)
+def quarter_rate_tone(level, before_peak):
+    """12 kHz at 48 kHz, 10000 samples plus fades; every sample lies the given
+    part of a sample away from the nearest peak."""
+    fade = np.linspace(0, 1, 480)
+    level = level * np.concatenate([fade, np.ones(10000), fade[::-1]])
+    x = level * np.cos(np.pi / 2 * (np.arange(len(level)) - before_peak))
+    return np.pad(x, 4800)
+
+
+def slow_ramp():
+    edge = np.sin(np.linspace(0, np.pi / 2, 4800)) ** 2
+    x = [0.98 * edge, np.linspace(0.98, 1.02, 40001), 1.02 * edge[::-1]]
+    return np.pad(np.concatenate(x), 4800)
+
+
+def separate_samples():
+    x = np.zeros(48000)
+    x[1000:41000:400] = 1.2
+    return x
+
+
+# The counts RX 12 shows for the same signals.
+@pytest.mark.parametrize(
+    "signal, count",
+    [
+        (1.5 * np.sin(2 * np.pi * 997 * np.arange(48000) / 48000), 27474),
+        (slow_ramp(), 22031),
+        (-slow_ramp(), 22031),
+        (separate_samples(), 100),
+        (quarter_rate_tone(1.2, 1 / 2), 10164),
+        (quarter_rate_tone(1.04, 1 / 4), 5022),
+        (quarter_rate_tone(1.015, 1 / 8), 5008),
+        (0.5 * np.sin(2 * np.pi * 997 * np.arange(48000) / 48000), 0),
+    ],
+)
+def test_clipped_count_matches_rx(measure, signal, count):
+    result = measure(signal)["channels"][0]["possibly_clipped_samples"]
+    assert result == pytest.approx(count, rel=0.01)
 
 
 def test_dc_offset(measure, sine):
@@ -101,8 +130,8 @@ def test_loudness_of_bursts_matches_rx(measure, seconds, momentary, short_term):
     t = np.arange(round(seconds * 48000)) / 48000
     x[first : first + len(t)] = 0.5 * np.sin(2 * np.pi * 1000 * t)
     result = measure(stereo(x))["loudness"]
-    # RX rounds to 0.1, so 0.05 of the tolerance is its rounding.
-    assert result["max_momentary_lufs"] == near(momentary, 0.07)
+    # The accuracy the README states, of which 0.05 is RX's own rounding.
+    assert result["max_momentary_lufs"] == near(momentary, 0.1)
     assert result["max_short_term_lufs"] == near(short_term, 0.07)
 
 

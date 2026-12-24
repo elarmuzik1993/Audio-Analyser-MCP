@@ -68,18 +68,23 @@ def _blocks(x: np.ndarray):
 
 def _true_peak(x: np.ndarray, first: int, count: int, rate: int) -> tuple[float, int]:
     """Highest oversampled level of x[first : first + count], and how many of
-    those samples exceed full scale. The rest of x only feeds the filter."""
-    up = 4 if rate < 96000 else 2 if rate < 192000 else 1
+    those samples exceed full scale within half a sample to either side, as RX
+    counts them. The rest of x only feeds the filter."""
+    up = 8 if rate < 96000 else 4 if rate < 192000 else 2
+    half = up // 2
+    # Chosen to reproduce RX's clipped counts, which depend on the filter's ripple.
+    window = signal.firwin(2 * 10 * up + 1, 0.95 / up, window=("kaiser", 2.5))
+    x = np.pad(x, (1, 0))  # so the first sample has points before it
+    first += 1
     peak, clipped = 0.0, 0
     for i in range(first, first + count, BLOCK):
         before = min(CONTEXT, i)
         size = min(BLOCK, first + count - i)
         block = x[i - before : i + size + CONTEXT].astype(np.float64)
-        if up > 1:
-            block = signal.resample_poly(block, up, 1)
-        # One row per original sample: itself and the points up to the next one.
-        points = np.abs(block[before * up : (before + size) * up]).reshape(size, up)
-        highest = points.max(axis=1)
+        points = np.abs(signal.resample_poly(block, up, 1, window=window))
+        # One row per original sample: the points from half a sample before it.
+        points = points[before * up - half : (before + size) * up - half]
+        highest = points.reshape(size, up).max(axis=1)
         peak = max(peak, float(highest.max()))
         clipped += int(np.count_nonzero(highest > 1.0))
     return peak, clipped
@@ -118,7 +123,10 @@ def _loudness(clip: Clip) -> dict:
         return result
 
     steps = _step_power(clip)  # 10 ms each
-    momentary = _faded_mean(steps, 40, flat=1 / 2, every=5)
+    momentary = _faded_mean(steps, 40, flat=1 / 2, every=1)
+    if len(momentary) > 2:
+        # Every 50 ms, from 20 ms in: the steps that came closest to RX on songs.
+        momentary = momentary[2::5]
     short_term = _faded_mean(steps, 300, flat=1 / 3, every=40)
     # Integrated loudness keeps BS.1770's plain 400 ms blocks, 100 ms apart.
     blocks = _faded_mean(steps, 40, flat=1, every=10)

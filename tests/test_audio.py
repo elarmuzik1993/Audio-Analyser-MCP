@@ -155,6 +155,38 @@ def test_mp3_with_extra_data_at_the_end(tmp_path, sine):
         load(str(path), real + 0.05)
 
 
+@pytest.mark.parametrize("rate", [22050, 44100, 48000])
+@pytest.mark.parametrize("tag", ["whole", "no delay", "none"])
+def test_mp3_lead_in_is_skipped(tmp_path, rate, tag):
+    # RX leaves out the 1105 samples an MP3 encoder and decoder add at the start.
+    x = np.zeros(4 * rate)
+    x[2 * rate] = 0.9
+    path = tmp_path / "a.mp3"
+    with sf.SoundFile(
+        path,
+        "w",
+        rate,
+        1,
+        "MPEG_LAYER_III",
+        format="MP3",
+        bitrate_mode="CONSTANT",
+        compression_level=0.0,
+    ) as f:
+        f.write(x)
+    whole = path.read_bytes()
+    at = max(whole.find(b"Xing"), whole.find(b"Info"))
+    assert at > 0
+    if tag == "no delay":
+        path.write_bytes(whole[: at + 141] + bytes(3) + whole[at + 144 :])
+    elif tag == "none":
+        path.write_bytes(whole[whole.index(whole[:2], at) :])
+    clip = load(str(path))
+    assert np.abs(clip.data[:, 0]).argmax() == pytest.approx(2 * rate, abs=2)
+    assert clip.duration == pytest.approx(len(clip.data) / rate)
+    part = load(str(path), 1.5, 2.5)
+    assert np.abs(part.data[:, 0]).argmax() == pytest.approx(0.5 * rate, abs=2)
+
+
 def test_to_db():
     assert to_db(1.0) == 0
     assert to_db(0.1) == pytest.approx(-20)
