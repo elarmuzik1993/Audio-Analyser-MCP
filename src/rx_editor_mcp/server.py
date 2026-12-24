@@ -55,8 +55,9 @@ def spectrum(
 
     Per channel: the highest level in each 1/3-octave band, and the strongest
     peaks with exact frequency, level and nearest note. A full-scale sine reads
-    0 dB. fft_size is a power of two from 1024 to 65536; larger separates close
-    frequencies better.
+    0 dB. Peaks less than about a semitone apart count as one. fft_size is a power
+    of two from 1024 to 65536: larger separates steady tones better, but splits
+    fast repeated notes into extra peaks. peaks is how many to list, 1 to 100.
     """
     return _spectrum.spectrum(path, start, end, fft_size, peaks)
 

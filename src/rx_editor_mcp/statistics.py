@@ -9,7 +9,7 @@ import math
 import numpy as np
 from scipy import signal
 
-from .audio import Clip, RxError, load, to_db
+from .audio import CONTEXT, Clip, RxError, load, to_db
 
 BLOCK = 1 << 20  # frames per block
 SINE_CREST_DB = 20 * math.log10(math.sqrt(2))  # AES-17: full-scale sine = 0 dB
@@ -30,16 +30,16 @@ def waveform_statistics(
         "duration": clip.end - clip.start,
         "rms_reference": rms_reference,
         "channels": [
-            _channel(clip.data[:, c], clip.rate, offset)
-            for c in range(clip.data.shape[1])
+            _channel(clip, c, offset) for c in range(clip.data.shape[1])
         ],
         "loudness": _loudness(clip),
     }
 
 
-def _channel(x: np.ndarray, rate: int, rms_offset: float) -> dict:
+def _channel(clip: Clip, c: int, rms_offset: float) -> dict:
+    x, rate = clip.data[:, c], clip.rate
     sample_peak = max(float(x.max()), -float(x.min()))
-    true_peak, clipped = _true_peak(x, rate)
+    true_peak, clipped = _true_peak(clip.padded[:, c], clip.lead, len(x), rate)
     total = sum(float(np.sum(np.square(b))) for b in _blocks(x)) / len(x)
     mean = sum(float(np.sum(b)) for b in _blocks(x)) / len(x)
     low, high = _rms_range(x, rate)
@@ -64,15 +64,15 @@ def _blocks(x: np.ndarray):
         yield x[i : i + BLOCK].astype(np.float64)
 
 
-def _true_peak(x: np.ndarray, rate: int) -> tuple[float, int]:
-    """Highest oversampled level, and how many samples exceed full scale."""
+def _true_peak(x: np.ndarray, first: int, count: int, rate: int) -> tuple[float, int]:
+    """Highest oversampled level of x[first : first + count], and how many of
+    those samples exceed full scale. The rest of x only feeds the filter."""
     up = 4 if rate < 96000 else 2 if rate < 192000 else 1
-    pad = 64
     peak, clipped = 0.0, 0
-    for i in range(0, len(x), BLOCK):
-        before = min(pad, i)
-        size = min(BLOCK, len(x) - i)
-        block = x[i - before : i + size + pad].astype(np.float64)
+    for i in range(first, first + count, BLOCK):
+        before = min(CONTEXT, i)
+        size = min(BLOCK, first + count - i)
+        block = x[i - before : i + size + CONTEXT].astype(np.float64)
         if up > 1:
             block = signal.resample_poly(block, up, 1)
         # One row per original sample: itself and the points up to the next one.

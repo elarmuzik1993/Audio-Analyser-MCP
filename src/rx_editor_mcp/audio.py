@@ -9,6 +9,10 @@ import soundfile as sf
 
 # Frames x channels: about 69 minutes of 48 kHz stereo, 1.6 GB in memory.
 MAX_VALUES = 400_000_000
+# Frames read around a range, so filters don't see a jump where it was cut.
+CONTEXT = 64
+MPEG1_KBPS = (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
+MPEG2_KBPS = (8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
 
 
 class RxError(Exception):
@@ -22,6 +26,8 @@ class Clip:
     start: float
     end: float
     duration: float  # of the whole file
+    padded: np.ndarray  # data with up to CONTEXT frames of the file on each side
+    lead: int  # frames in padded before data starts
 
 
 def load(path: str, start: float = 0, end: float | None = None) -> Clip:
@@ -57,11 +63,51 @@ def _read(f: sf.SoundFile, start: float, end: float | None) -> Clip:
         raise RxError(
             "That is too much audio to measure at once. Pass a shorter start and end."
         )
-    f.seek(first)
-    data = f.read(last - first, dtype="float32", always_2d=True)
-    if not np.isfinite(data).all():
+    if f.format == "MP3" and _mp3_seconds(Path(f.name)) > duration + 0.5:
+        raise RxError(
+            "This MP3 doesn't store its length correctly, so part of it would be "
+            "missed. Open it in RX, export it as WAV and use that file."
+        )
+    lead = min(CONTEXT, first)
+    try:
+        f.seek(first - lead)
+        padded = f.read(lead + last - first + CONTEXT, "float32", always_2d=True)
+    except sf.LibsndfileError:
+        padded = np.empty((0, f.channels), np.float32)
+    data = padded[lead : lead + last - first]
+    if len(data) < last - first:
+        raise RxError(
+            f"The file ends early: audio is missing before {end:.1f} s. It may be "
+            "damaged or incomplete. An earlier range may still work."
+        )
+    if not np.isfinite(padded).all():
         raise RxError("The file contains invalid samples (NaN or infinity).")
-    return Clip(data, rate, start, end, duration)
+    return Clip(data, rate, start, end, duration, padded, lead)
+
+
+def _mp3_seconds(file: Path) -> float:
+    """Length found by walking the MP3's frames, up to the first break in them."""
+    raw = file.read_bytes()
+    i = 0
+    if raw[:3] == b"ID3" and len(raw) > 10:
+        a, b, c, d = raw[6:10]
+        i = 10 + (a << 21 | b << 14 | c << 7 | d)
+    seconds = 0.0
+    while i + 4 <= len(raw):
+        sync, info, rates, _ = raw[i : i + 4]
+        version = info >> 3 & 3  # 3: MPEG 1, 2: MPEG 2, 0: MPEG 2.5
+        bitrate, rate = rates >> 4, rates >> 2 & 3
+        is_layer_3 = info >> 1 & 3 == 1
+        if sync != 0xFF or info < 0xE0 or version == 1 or not is_layer_3:
+            break
+        if bitrate in (0, 15) or rate == 3:
+            break
+        hz = (44100, 48000, 32000)[rate] >> {3: 0, 2: 1, 0: 2}[version]
+        samples = 1152 if version == 3 else 576
+        kbps = (MPEG1_KBPS if version == 3 else MPEG2_KBPS)[bitrate - 1]
+        i += samples // 8 * kbps * 1000 // hz + (rates >> 1 & 1)
+        seconds += samples / hz
+    return seconds
 
 
 def to_db(x: float, power: bool = False) -> float | None:

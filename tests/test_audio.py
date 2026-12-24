@@ -1,5 +1,6 @@
 import numpy as np
 import pytest
+import soundfile as sf
 
 from rx_editor_mcp import audio
 from rx_editor_mcp.audio import RxError, load, to_db
@@ -90,6 +91,41 @@ def test_empty_file(make_wav):
 def test_invalid_samples(make_wav):
     with pytest.raises(RxError, match="invalid samples"):
         load(str(make_wav("a.wav", np.array([0.0, np.nan]))))
+
+
+def test_mp3_cut_short(make_wav, sine):
+    path = make_wav("a.mp3", sine(440, -6, 20), subtype="MPEG_LAYER_III")
+    whole = path.read_bytes()
+    path.write_bytes(whole[: len(whole) // 2])
+    for start, end in [(0, None), (15, 18)]:
+        with pytest.raises(RxError, match="ends early"):
+            load(str(path), start, end)
+    assert load(str(path), 0, 5).end == 5
+
+
+def test_mp3_without_length(tmp_path):
+    # Variable bitrate, quiet then busy, with the frame that stores the length
+    # removed: the length guessed from the first bitrate is far too long or short.
+    noise = np.random.default_rng(1).normal(0, 0.2, 20 * 48000)
+    path = tmp_path / "a.mp3"
+    with sf.SoundFile(
+        path,
+        "w",
+        48000,
+        1,
+        "MPEG_LAYER_III",
+        format="MP3",
+        bitrate_mode="VARIABLE",
+        compression_level=0.5,
+    ) as f:
+        f.write(np.concatenate([noise, np.zeros(20 * 48000)]))
+    whole = path.read_bytes()
+    assert load(str(path)).duration == pytest.approx(40, abs=0.1)
+    tag = max(whole.find(b"Xing"), whole.find(b"Info"))
+    assert tag > 0
+    path.write_bytes(whole[whole.index(whole[:2], tag) :])
+    with pytest.raises(RxError, match="doesn't store its length"):
+        load(str(path))
 
 
 def test_to_db():

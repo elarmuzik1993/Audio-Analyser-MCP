@@ -87,6 +87,50 @@ def test_silence(measure):
     assert {b["db"] for b in channel["bands"]} == {None}
 
 
+def notes(result):
+    return [p["note"].split()[0] for p in result["channels"][0]["peaks"]]
+
+
+@pytest.mark.parametrize("fft_size", [16384, 65536])
+def test_vibrato_is_one_peak_per_note(measure, sine, fft_size):
+    t = np.arange(10 * 48000) / 48000
+    vibrato = 440 * 2 ** (0.5 / 12 * np.sin(2 * np.pi * 5.5 * t))
+    phase = 2 * np.pi * np.cumsum(vibrato) / 48000
+    x = sum(0.2 / k * np.sin(k * phase) for k in (1, 2, 3)) + sine(660, -30, 10)
+    found = notes(measure(x, fft_size=fft_size))
+    assert sorted(found[:4]) == ["A4", "A5", "E5", "E6"]
+
+
+def test_decaying_note_has_no_noise_peaks(measure, sine):
+    x = sine(440, -6, 5) * np.exp(-np.arange(5 * 48000) / 48000)
+    x += np.random.default_rng(1).normal(0, 1e-5, len(x))
+    assert notes(measure(x)) == ["A4"]
+
+
+def test_chord_keeps_neighbouring_notes(measure, sine):
+    x = sum(sine(f, -20, 5) for f in (440, 466.16, 493.88))
+    assert sorted(notes(measure(x))) == ["A#4", "A4", "B4"]
+
+
+def test_strongest_peak_survives_a_limit_of_one(measure, sine):
+    # The louder tone sits between two bins, so its top bin is the lower one.
+    bin_hz = 48000 / 16384
+    x = sine(100 * bin_hz, -12, 5) + sine(300.5 * bin_hz, -11.1, 5)
+    peak = measure(x, peaks=1)["channels"][0]["peaks"][0]
+    assert close(peak, 300.5 * bin_hz, -11.1)
+
+
+@pytest.mark.parametrize("peaks", [0, -1, 101])
+def test_bad_peaks(measure, sine, peaks):
+    with pytest.raises(RxError, match="peaks must be from 1 to 100"):
+        measure(sine(440, -12, 1), peaks=peaks)
+
+
+def test_end_of_range_counts(measure, sine):
+    x = np.concatenate([np.zeros(17000), sine(1000, -6, 7000 / 48000)])
+    assert notes(measure(x))[0] == "B5"
+
+
 def test_average_covers_range(measure, sine):
     # Half tone, half silence: average power is halved, so 3 dB lower.
     x = np.concatenate([sine(1000, -12, 10), np.zeros(480000)])

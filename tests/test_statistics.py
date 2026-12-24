@@ -144,6 +144,24 @@ def test_range(measure, sine):
     assert result["channels"][0]["total_rms_db"] == near(-30)
 
 
+@pytest.mark.parametrize(
+    "freq, start, end",
+    [(100, 1.001, 2), (100, 1.0025, 2), (40, 1.006, 2.006), (1000, 1.00025, 2.00025)],
+)
+def test_range_cut_mid_wave_does_not_clip(measure, freq, start, end):
+    x = 0.95 * np.sin(2 * np.pi * freq * np.arange(3 * 48000) / 48000)
+    c = measure(x, start=start, end=end)["channels"][0]
+    assert c["true_peak_db"] == near(20 * np.log10(0.95), 0.05)
+    assert c["possibly_clipped_samples"] == 0
+
+
+def test_range_ignores_clipping_outside_it(measure, sine):
+    x = np.concatenate([1.5 * sine(997, 0, 1), sine(997, -20, 1)])
+    c = measure(x, start=1.01)["channels"][0]
+    assert c["true_peak_db"] == near(-20)
+    assert c["possibly_clipped_samples"] == 0
+
+
 def test_bad_reference(measure, sine):
     with pytest.raises(RxError, match="aes17 or square"):
         measure(sine(997, -20, 1), rms_reference="x")
