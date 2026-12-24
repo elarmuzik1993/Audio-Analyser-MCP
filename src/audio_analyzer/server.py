@@ -50,16 +50,18 @@ def spectrum(
     path: str,
     start: float = 0,
     end: float | None = None,
-    fft_size: int = 16384,
+    fft_size: int = 4096,
     peaks: int = 10,
 ) -> dict:
     """Measure the average spectrum, like RX's Spectrum Analyzer on a selection.
 
     Per channel: the highest level in each 1/3-octave band, and the strongest
-    peaks with exact frequency, level and nearest note. A full-scale sine reads
-    0 dB. Peaks less than about a semitone apart count as one. fft_size is a power
-    of two from 1024 to 65536: larger separates steady tones better, but splits
-    fast repeated notes into extra peaks. peaks is how many to list, 1 to 100.
+    peaks with exact frequency, level and nearest note. A full-scale sine's peak
+    reads 0 dB. Bands follow RX's curve, which sits 2.4 dB under a steady tone's
+    peak. Peaks less than about a semitone apart count as one. fft_size is a power
+    of two from 1024 to 65536; to compare with RX, use the FFT size set there.
+    Larger separates neighbouring low notes better, but reads
+    short sounds lower. peaks is how many to list, 1 to 100.
     """
     return _spectrum.spectrum(path, start, end, fft_size, peaks)
 

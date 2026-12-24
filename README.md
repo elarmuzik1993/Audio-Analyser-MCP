@@ -28,8 +28,13 @@ claude mcp add --scope user audio-analyzer -- uv run --directory <this folder> a
 - Loudness compared with RX 12's Waveform Statistics on 15 finished songs: maximum
   momentary, maximum short-term and integrated loudness agree within 0.1 LU, loudness
   range within 0.4 LU. RX's own values are rounded to 0.1.
-- On the same songs, peaks, RMS and DC offset agree within 0.02 dB, and possibly clipped
-  samples within 3%. RX stops counting at 100,000. The spectrum hasn't been compared.
+- On the same songs, peaks, RMS and DC offset agree within 0.03 dB, and possibly clipped
+  samples within 3%. RX stops counting at 100,000.
+- Spectrum compared with RX's Spectrum Analyzer (whole file selected, FFT size 4096,
+  cos³ window, 4x overlap) on 3 finished songs and on test tones and noise: 70 points
+  along the songs' curves agree within 0.3 dB, and peaks within 0.1 dB and 0.3 Hz. When
+  comparing, set `fft_size` to the FFT size used in RX. Peaks within a semitone are
+  listed as one.
 - The few milliseconds an MP3 encoder adds at the start are left out, as in RX. Times
   count from there, and exports leave them out too.
 - Momentary and short-term loudness follow RX, whose windows fade in and out. Meters

@@ -1,4 +1,7 @@
-"""Average spectrum and its strongest peaks. A full-scale sine reads 0 dB."""
+"""Average spectrum and its strongest peaks, measured as RX 12 does.
+
+A full-scale sine's peak reads 0 dB.
+"""
 
 import math
 
@@ -9,7 +12,7 @@ from .audio import AudioError, load, to_db
 
 SIZES = [2**n for n in range(10, 17)]
 BATCH = 64  # FFTs at a time
-HANN_NOISE_BANDWIDTH = 1.5  # bins; a tone's bins add up to this times its power
+PEAK_REACH = 5  # bins on each side that can belong to a peak
 FLOOR = 1e-14  # -140 dB: below this is rounding, not sound
 MIN_DIP_DB = 3  # a peak must rise this far out of its surroundings
 PEAK_RANGE = 1e-8  # ignore peaks 80 dB below the strongest
@@ -21,7 +24,7 @@ def spectrum(
     path: str,
     start: float = 0,
     end: float | None = None,
-    fft_size: int = 16384,
+    fft_size: int = 4096,
     peaks: int = 10,
 ) -> dict:
     if fft_size not in SIZES:
@@ -54,18 +57,19 @@ def spectrum(
 
 
 def _average_power(x: np.ndarray, size: int) -> np.ndarray:
-    window = signal.get_window("hann", size)
-    frames = np.lib.stride_tricks.sliding_window_view(x, size)[:: size // 2]
+    """Square of the mean level in each bin; a tone's bins add up to its power."""
+    hop = size // 4
+    window = np.sin(np.pi * (np.arange(size) + 0.5) / size) ** 3
+    frames = np.lib.stride_tricks.sliding_window_view(x, size)[::hop]
     batches = [frames[i : i + BATCH] for i in range(0, len(frames), BATCH)]
     count = len(frames)
-    if (len(x) - size) % (size // 2):  # one more window to cover the end
+    if (len(x) - size) % hop:  # one more window to cover the end
         batches.append(x[np.newaxis, -size:])
         count += 1
     total = np.zeros(size // 2 + 1)
     for batch in batches:
-        bins = np.fft.rfft(batch * window, axis=1)
-        total += np.square(np.abs(bins)).sum(axis=0)
-    power = total / count * (2 / window.sum()) ** 2
+        total += np.abs(np.fft.rfft(batch * window, axis=1)).sum(axis=0)
+    power = (total / count) ** 2 * 4 / (size * np.square(window).sum())
     power[power < FLOOR] = 0.0
     return power
 
@@ -95,37 +99,47 @@ def _peaks(power: np.ndarray, spacing: float, limit: int) -> list[dict]:
     tops, _ = signal.find_peaks(
         10 * np.log10(np.maximum(power, FLOOR)), prominence=MIN_DIP_DB
     )
-    levels = np.convolve(power, np.ones(7), "same")[tops] / HANN_NOISE_BANDWIDTH
+    levels = np.array([_peak_power(power, i) for i in tops])
     order = np.argsort(-levels)
     tops, levels = tops[order], levels[order]
     if len(tops):
         audible = levels > levels[0] * PEAK_RANGE
         tops, levels = tops[audible], levels[audible]
+    freqs = np.array([_interpolate(power, i) for i in tops]) * spacing
     result = []
     while len(tops) and len(result) < limit:
-        i, level = int(tops[0]), float(levels[0])
-        hz = _interpolate(power, i) * spacing
+        hz, level = float(freqs[0]), float(levels[0])
         result.append(
             {"hz": round(hz, 2), "db": to_db(level, power=True), "note": _note(hz)}
         )
-        apart = np.abs(12 * np.log2(tops / i)) > SAME_NOTE
-        real = power[tops] > 2 * level * _leakage(np.abs(tops - i))
-        tops, levels = tops[apart & real], levels[apart & real]
+        apart = np.abs(12 * np.log2(freqs / hz)) > SAME_NOTE
+        real = power[tops] > 2 * level * _leakage(np.abs(tops - tops[0]))
+        keep = apart & real
+        tops, levels, freqs = tops[keep], levels[keep], freqs[keep]
     return result
 
 
+def _peak_power(power: np.ndarray, top: int) -> float:
+    """Power of a peak: its bins, out to the dip on each side."""
+    low = high = top
+    while low > max(0, top - PEAK_REACH) and power[low - 1] < power[low]:
+        low -= 1
+    end = min(len(power) - 1, top + PEAK_REACH)
+    while high < end and power[high + 1] < power[high]:
+        high += 1
+    return float(power[low : high + 1].sum())
+
+
 def _leakage(bins: np.ndarray) -> np.ndarray:
-    """Highest power a tone's Hann side lobes can reach this many bins away."""
-    d = np.maximum(bins, 2) - 0.5  # the tone may sit half a bin closer
-    return np.where(bins <= 2, 1.0, (1 / (math.pi * d * (d * d - 1))) ** 2)
+    """Highest power a tone's side lobes can reach this many bins away."""
+    d2 = (np.maximum(bins, 3) - 0.5) ** 2  # the tone may sit half a bin closer
+    return np.where(bins <= 2, 1.0, (9 / 16 / ((d2 - 1 / 4) * (d2 - 9 / 4))) ** 2)
 
 
 def _interpolate(power: np.ndarray, i: int) -> float:
-    """Peak position in bins, exact for a steady tone under a Hann window."""
-    left, top, right = np.sqrt(power[i - 1 : i + 2])
-    side = 1 if right >= left else -1
-    ratio = max(left, right) / top
-    return i + side * max(0.0, float((2 * ratio - 1) / (ratio + 1)))
+    """Peak position in bins: the top of a parabola through three levels in dB."""
+    left, top, right = np.log(np.maximum(power[i - 1 : i + 2], FLOOR))
+    return i + float((left - right) / (2 * (left - 2 * top + right)))
 
 
 def _note(hz: float) -> str | None:

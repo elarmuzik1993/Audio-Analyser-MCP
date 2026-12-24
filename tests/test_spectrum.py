@@ -55,8 +55,9 @@ def test_bands(measure, sine):
     assert bands[-1]["hz"] <= 24000
     loudest = max((b for b in bands if b["db"] is not None), key=lambda b: b["db"])
     assert loudest["hz"] == pytest.approx(1000)
-    # A tone between two bins reads up to 1.5 dB low in a single bin.
-    assert -13.5 < loudest["db"] <= -12
+    # As in RX, the curve sits 2.4 dB under a steady tone, whose power is spread
+    # over a few bins, and up to 1 dB lower if the tone falls between two bins.
+    assert -15.5 < loudest["db"] < -14.3
 
 
 def test_channels_separate(measure, sine):
@@ -109,14 +110,14 @@ def test_decaying_note_has_no_noise_peaks(measure, sine):
 
 def test_chord_keeps_neighbouring_notes(measure, sine):
     x = sum(sine(f, -20, 5) for f in (440, 466.16, 493.88))
-    assert sorted(notes(measure(x))) == ["A#4", "A4", "B4"]
+    assert sorted(notes(measure(x, fft_size=16384))) == ["A#4", "A4", "B4"]
 
 
 def test_strongest_peak_survives_a_limit_of_one(measure, sine):
     # The louder tone sits between two bins, so its top bin is the lower one.
     bin_hz = 48000 / 16384
     x = sine(100 * bin_hz, -12, 5) + sine(300.5 * bin_hz, -11.1, 5)
-    peak = measure(x, peaks=1)["channels"][0]["peaks"][0]
+    peak = measure(x, fft_size=16384, peaks=1)["channels"][0]["peaks"][0]
     assert close(peak, 300.5 * bin_hz, -11.1)
 
 
@@ -132,7 +133,32 @@ def test_end_of_range_counts(measure, sine):
 
 
 def test_average_covers_range(measure, sine):
-    # Half tone, half silence: average power is halved, so 3 dB lower.
+    # Half tone, half silence: RX averages levels, not power, so 6 dB lower.
     x = np.concatenate([sine(1000, -12, 10), np.zeros(480000)])
-    assert close(measure(x)["channels"][0]["peaks"][0], 1000, -15)
+    assert close(measure(x)["channels"][0]["peaks"][0], 1000, -18)
     assert close(measure(x, end=9)["channels"][0]["peaks"][0], 1000, -12)
+
+
+def test_default_fft_size(measure, sine):
+    assert measure(sine(440, -12, 1))["fft_size"] == 4096
+
+
+def test_noise_level_as_in_rx(measure):
+    # RX read -50.9 dB on this kind of noise at 1 kHz; bands hold the highest bin.
+    noise = np.random.default_rng(1).normal(0, 0.1, 20 * 44100)
+    bands = measure(noise, rate=44100)["channels"][0]["bands"]
+    levels = [b["db"] for b in bands if 100 < b["hz"] < 1000]
+    assert np.mean(levels) == pytest.approx(-50.9, abs=0.3)
+
+
+def test_close_tones_keep_their_own_levels(measure, sine):
+    # Six bins apart: a peak's level must stop at the dip before its neighbour.
+    x = sine(1000, -20, 5) + sine(1000 + 6 * 48000 / 4096, -20, 5)
+    peaks = measure(x)["channels"][0]["peaks"]
+    assert [round(p["db"], 1) for p in peaks] == [-20, -20]
+
+
+def test_semitone_apart_stays_two_notes(measure, sine):
+    # Both round towards each other in whole bins, which must not merge them.
+    x = sine(878.4, -20, 5, 44100) + sine(929.8, -23, 5, 44100)
+    assert notes(measure(x, rate=44100)) == ["A5", "A#5"]
