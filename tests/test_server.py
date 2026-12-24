@@ -11,7 +11,13 @@ from mcp.shared.memory import create_connected_server_and_client_session
 from audio_analyzer import export
 from audio_analyzer.server import server
 
-TOOLS = {"waveform_statistics", "spectrum", "export_audio"}
+TOOLS = {
+    "waveform_statistics",
+    "spectrum",
+    "stereo",
+    "compare_versions",
+    "export_audio",
+}
 
 
 def ask(action):
@@ -57,6 +63,23 @@ def test_spectrum(make_wav, sine):
     path = str(make_wav("a.wav", sine(440, -12, 2)))
     result = strict_json(call("spectrum", path=path, peaks=1))
     assert result["channels"][0]["peaks"][0]["note"] == "A4"
+
+
+def test_stereo(make_wav, sine):
+    tone = sine(440, -12, 2)
+    path = str(make_wav("a.wav", np.column_stack([tone, tone / 2])))
+    result = strict_json(call("stereo", path=path))
+    assert result["overall"]["balance_db"] == pytest.approx(6.02, abs=0.01)
+
+
+def test_compare_versions(make_wav, sine):
+    before = str(make_wav("a.wav", sine(440, -12, 4)))
+    after = str(make_wav("b.wav", sine(440, -10, 4)))
+    result = strict_json(
+        call("compare_versions", before=before, after=after, tempo=120)
+    )
+    assert result["loudness"]["change"]["integrated_lufs"] == pytest.approx(2, abs=0.05)
+    assert len(result["hits"]["steps"]) == 16
 
 
 def test_export(make_wav, sine, tmp_path, monkeypatch):

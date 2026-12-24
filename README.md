@@ -9,9 +9,11 @@ its own: iZotope RX isn't needed, and it can't see what is open in RX.
 |---|---|
 | `waveform_statistics` | Peaks, RMS, possibly clipped samples, DC offset and loudness |
 | `spectrum` | Average spectrum in 1/3-octave bands, and the strongest peaks |
+| `stereo` | Stereo width, left/right balance and mono loss, overall and in 9 bands |
+| `compare_versions` | What changed between two mixes: loudness, tone, width and, with the tempo, each hit in the bar |
 | `export_audio` | New 24-bit WAV, 24-bit FLAC or 320 kbps MP3 in `Music\Audio Analyzer Exports` |
 
-All three take a whole file or a time range in seconds. They read WAV, AIFF, FLAC
+All take a whole file or a time range in seconds. They read WAV, AIFF, FLAC
 and MP3.
 
 ## Install
@@ -35,6 +37,12 @@ claude mcp add --scope user audio-analyzer -- uv run --directory <this folder> a
   along the songs' curves agree within 0.3 dB, and peaks within 0.1 dB and 0.3 Hz. When
   comparing, set `fft_size` to the FFT size used in RX. Peaks within a semitone are
   listed as one.
+- Stereo compared with FFmpeg's `firequalizer` and `astats` filters on 6 finished songs,
+  9 bands each: balance and mono loss agree within 0.03 dB, levels and width within
+  0.15 dB. It has not been compared with a stereo meter plugin.
+- Hits compared with FFmpeg the same way on 3 mixes of one song: 108 changes agree within
+  0.2 dB. They need 4/4 at a constant tempo, with a bar beginning at the range's start,
+  and cover up to 20 minutes. Versions may start up to 5 s apart.
 - The few milliseconds an MP3 encoder adds at the start are left out, as in RX. Times
   count from there, and exports leave them out too.
 - Momentary and short-term loudness follow RX, whose windows fade in and out. Meters

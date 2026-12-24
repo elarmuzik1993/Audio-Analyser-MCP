@@ -5,9 +5,11 @@ from typing import Literal
 from mcp.server.fastmcp import FastMCP
 from mcp.types import ToolAnnotations
 
+from . import compare as _compare
 from . import export as _export
 from . import spectrum as _spectrum
 from . import statistics as _statistics
+from . import stereo as _stereo
 
 server = FastMCP(
     "audio-analyzer",
@@ -64,6 +66,41 @@ def spectrum(
     short sounds lower. peaks is how many to list, 1 to 100.
     """
     return _spectrum.spectrum(path, start, end, fft_size, peaks)
+
+
+@server.tool(annotations=READ_ONLY)
+def stereo(path: str, start: float = 0, end: float | None = None) -> dict:
+    """Measure stereo width, left/right balance and mono loss, overall and in 9 bands.
+
+    balance_db is left minus right: above 0 leans left. side_vs_mid_db is the
+    width: 0 means sides as loud as the centre, -20 hardly any width, null with
+    correlation 1 fully mono. mono_loss_db is how much quieter the band gets when
+    played in mono, compared with the average of the two sides. A full-scale sine
+    reads 0 dB. Stereo files only.
+    """
+    return _stereo.stereo(path, start, end)
+
+
+@server.tool(annotations=READ_ONLY)
+def compare_versions(
+    before: str,
+    after: str,
+    tempo: float | None = None,
+    start: float = 0,
+    end: float | None = None,
+) -> dict:
+    """Compare two versions of the same song, such as two mixes.
+
+    Lists loudness, peaks, and the level and stereo width of 9 bands, with what
+    changed. offset_seconds is how much later the music starts in after, up to
+    5 s; the versions are lined up by it. With the tempo (ask the user, don't
+    guess), hits gives the level of the first 80 ms of each sixteenth note,
+    averaged over all bars, so a kick or snare change shows on its own steps.
+    That assumes 4/4, a constant tempo and a bar beginning at start. Compare
+    change_db with the change in integrated_lufs to tell a new balance from a
+    louder file.
+    """
+    return _compare.compare(before, after, tempo, start, end)
 
 
 @server.tool(annotations=NEW_FILE)
