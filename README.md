@@ -11,7 +11,7 @@ its own: iZotope RX isn't needed, and it can't see what is open in RX.
 | `spectrum` | Average spectrum in 1/3-octave bands, and the strongest peaks |
 | `stereo` | Stereo width, left/right balance and mono loss, overall and in 9 bands |
 | `compare_versions` | What changed between two mixes: loudness, tone, width and, with the tempo, each hit in the bar |
-| `export_audio` | New 24-bit WAV, 24-bit FLAC or 320 kbps MP3 in `Music\Audio Analyzer Exports` |
+| `export_audio` | New WAV or FLAC (24 or 16-bit) or 320 kbps MP3 in `Music\Audio Analyzer Exports` |
 
 All take a whole file or a time range in seconds. They read WAV, AIFF, FLAC
 and MP3.
@@ -48,6 +48,12 @@ claude mcp add --scope user audio-analyzer -- uv run --directory <this folder> a
 - Momentary and short-term loudness follow RX, whose windows fade in and out. Meters
   that use the plain EBU windows can show maximums up to about 1.5 LU different.
 - Loudness is measured for mono and stereo only.
+- WAV and FLAC exports hold the same samples as a 16 or 24-bit source. Going down to 16
+  bits adds TPDF dither, with noise at -93.3 dB, the same as FFmpeg's.
+- An MP3 whose true peak would go over 0 dB is made again at a lower level. FFmpeg
+  measured 5 finished songs at 0.0 dB or below.
+- Changing the sample rate keeps everything up to 20 kHz and removes what the new rate
+  can't hold by 120 dB.
 - Exports don't carry over tags or cover art.
 - About 69 minutes of 48 kHz stereo at a time.
 

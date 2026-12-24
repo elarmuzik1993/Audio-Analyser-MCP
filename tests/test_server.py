@@ -89,6 +89,22 @@ def test_export(make_wav, sine, tmp_path, monkeypatch):
     assert (tmp_path / "out" / "Mix.flac").is_file()
 
 
+def test_export_options(make_wav, sine, tmp_path, monkeypatch):
+    monkeypatch.setattr(export, "EXPORT_DIR", tmp_path / "out")
+    result = strict_json(
+        call(
+            "export_audio",
+            path=str(make_wav("a.wav", sine(440, 3, 2))),
+            format="flac",
+            bit_depth=16,
+            sample_rate=44100,
+            avoid_clipping=True,
+        )
+    )
+    assert (result["bit_depth"], result["sample_rate"]) == (16, 44100)
+    assert result["level_change_db"] == pytest.approx(-3, abs=0.05)
+
+
 @pytest.mark.parametrize("tool", ["waveform_statistics", "spectrum"])
 def test_silence_is_valid_json(make_wav, tool):
     path = str(make_wav("a.wav", np.zeros(5 * 48000)))

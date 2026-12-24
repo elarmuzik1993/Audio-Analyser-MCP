@@ -66,6 +66,11 @@ def _blocks(x: np.ndarray):
         yield x[i : i + BLOCK].astype(np.float64)
 
 
+def true_peak(x: np.ndarray, rate: int) -> float:
+    """Highest level of one channel, between samples too."""
+    return max(float(np.abs(x).max()), _true_peak(x, 0, len(x), rate)[0])
+
+
 def _true_peak(x: np.ndarray, first: int, count: int, rate: int) -> tuple[float, int]:
     """Highest oversampled level of x[first : first + count], and how many of
     those samples exceed full scale within half a sample to either side, as RX

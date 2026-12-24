@@ -110,15 +110,25 @@ def export_audio(
     name: str | None = None,
     start: float = 0,
     end: float | None = None,
+    bit_depth: Literal[16, 24] = 24,
+    sample_rate: Literal[44100, 48000] | None = None,
+    avoid_clipping: bool = False,
 ) -> dict:
-    """Convert a saved audio file to a new 24-bit WAV, 24-bit FLAC or 320 kbps MP3.
+    """Convert a saved audio file to a new WAV, FLAC or 320 kbps MP3 at best quality.
 
-    Use only when the user asks for an export. The new file goes to
+    Use only when the user asks for an export. The defaults are the best quality:
+    leave bit_depth and sample_rate alone unless the user asks for 16-bit or a
+    sample rate. Dither is added when 16-bit needs it. The new file goes to
     Music/Audio Analyzer Exports; nothing is overwritten and the source is not changed.
-    name is a plain file name and defaults to the source's. Tell the user if
-    clipped_samples is above 0: those samples were over full scale and were cut.
+    name is a plain file name and defaults to the source's.
+    An MP3 whose peaks would go over 0 dB is made again a little lower. WAV and
+    FLAC keep their level: if clipped_samples is above 0, those samples were over
+    full scale and were cut, so tell the user and offer avoid_clipping, which lowers
+    the whole file just enough. Tell the user when level_change_db isn't 0.
     """
-    return _export.export_audio(path, format, name, start, end)
+    return _export.export_audio(
+        path, format, name, start, end, bit_depth, sample_rate, avoid_clipping
+    )
 
 
 def main() -> None:
