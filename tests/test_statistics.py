@@ -81,6 +81,31 @@ def test_loudness_reference(measure, sine, rate):
     assert result["max_short_term_lufs"] == near(-23)
 
 
+# What RX 12 shows for a 1 kHz burst (-6 dBFS, both channels) centred in 20 s of
+# silence: burst length, maximum momentary and maximum short-term loudness.
+@pytest.mark.parametrize(
+    "seconds, momentary, short_term",
+    [
+        (0.01, -20.8, -29.0),
+        (0.1, -10.8, -19.0),
+        (0.2, -7.8, -16.0),
+        (0.3, -6.3, -14.3),
+        (0.4, -6.0, -13.0),
+        (1.5, -6.0, -7.4),
+        (3.0, -6.0, -6.0),
+    ],
+)
+def test_loudness_of_bursts_matches_rx(measure, seconds, momentary, short_term):
+    x = np.zeros(20 * 48000)
+    first = round((10 - seconds / 2) * 48000)
+    t = np.arange(round(seconds * 48000)) / 48000
+    x[first : first + len(t)] = 0.5 * np.sin(2 * np.pi * 1000 * t)
+    result = measure(stereo(x))["loudness"]
+    # RX rounds to 0.1, so 0.05 of the tolerance is its rounding.
+    assert result["max_momentary_lufs"] == near(momentary, 0.07)
+    assert result["max_short_term_lufs"] == near(short_term, 0.07)
+
+
 def test_loudness_weighting_reduces_bass(measure, sine):
     # BS.1770's high-pass stage: 40 Hz reads several dB quieter than 1 kHz.
     bass = measure(stereo(sine(40, -23, 10)))["loudness"]["integrated_lufs"]

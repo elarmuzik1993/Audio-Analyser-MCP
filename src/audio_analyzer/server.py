@@ -36,8 +36,8 @@ def waveform_statistics(
 
     Per channel: true peak, sample peak, max/min/total RMS, possibly clipped
     samples and DC offset. Overall: momentary, short-term and integrated loudness,
-    and loudness range. Max momentary, max short-term and loudness range are
-    approximate: they can differ from RX by a few tenths. Reads WAV, AIFF, FLAC or
+    and loudness range. Max momentary and short-term agree with RX within 0.1 LU,
+    integrated within 0.2 and loudness range within 0.5. Reads WAV, AIFF, FLAC or
     MP3, whole or from start to end.
     rms_reference matches RX's "Calculate RMS using AES-17" preference: aes17 when
     it is on, square when it is off.

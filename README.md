@@ -25,11 +25,16 @@ claude mcp add --scope user audio-analyzer -- uv run --directory <this folder> a
 
 ## Limits
 
-- Compared with RX 12's Waveform Statistics on one finished song: peaks, RMS, DC
-  offset, clipped samples and integrated loudness agree within 0.02 dB or RX's own
-  rounding. Maximum momentary loudness (0.4 LU lower), maximum short-term loudness
-  (0.2 LU lower) and loudness range (0.3 LU lower) are approximate; the cause isn't
-  known. Quiet or clipped audio and the spectrum haven't been compared.
+- Loudness compared with RX 12's Waveform Statistics on 13 finished songs: maximum
+  momentary and short-term loudness agree within 0.1 LU, integrated loudness within
+  0.2 LU and loudness range within 0.5 LU. RX's own values are rounded to 0.1.
+- On the same songs, peaks, RMS and DC offset agree within 0.03 dB or RX's own rounding,
+  except maximum RMS on one MP3 (0.2 dB higher): RX leaves out the few milliseconds an
+  MP3 encoder adds at the start, this tool doesn't.
+- On clipped songs RX counts up to about 20% more possibly clipped samples. Both show
+  none on unclipped songs. The spectrum hasn't been compared.
+- Momentary and short-term loudness follow RX, whose windows fade in and out. Meters
+  that use the plain EBU windows can show maximums up to about 1.5 LU different.
 - Loudness is measured for mono and stereo only.
 - Exports don't carry over tags or cover art.
 - About 69 minutes of 48 kHz stereo at a time.

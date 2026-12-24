@@ -1,7 +1,9 @@
 """The values in RX's Waveform Statistics window.
 
 Definitions follow the RX 12 manual (pages 233-234), ITU-R BS.1770 and
-EBU Tech 3342. Audio is processed in blocks so long files fit in memory.
+EBU Tech 3342. RX departs from them for momentary and short-term loudness, whose
+windows fade in and out; those shapes and steps were measured from RX 12 with
+test tones and songs. Audio is processed in blocks so long files fit in memory.
 """
 
 import math
@@ -115,12 +117,14 @@ def _loudness(clip: Clip) -> dict:
         )
         return result
 
-    steps = _step_power(clip)  # 100 ms each
-    momentary = _moving_mean(steps, 4)
-    short_term = _moving_mean(steps, 30)
+    steps = _step_power(clip)  # 10 ms each
+    momentary = _faded_mean(steps, 40, flat=1 / 2, every=5)
+    short_term = _faded_mean(steps, 300, flat=1 / 3, every=40)
+    # Integrated loudness keeps BS.1770's plain 400 ms blocks, 100 ms apart.
+    blocks = _faded_mean(steps, 40, flat=1, every=10)
     if len(momentary):
         result["max_momentary_lufs"] = _lufs(momentary.max())
-        gated = _gate(momentary, -10)
+        gated = _gate(blocks, -10)
         if len(gated):
             result["integrated_lufs"] = _lufs(gated.mean())
     if len(short_term):
@@ -133,8 +137,8 @@ def _loudness(clip: Clip) -> dict:
 
 
 def _step_power(clip: Clip) -> np.ndarray:
-    """K-weighted mean square of each full 100 ms step, summed over channels."""
-    step = round(clip.rate * 0.1)
+    """K-weighted mean square of each full 10 ms step, summed over channels."""
+    step = round(clip.rate * 0.01)
     count = len(clip.data) // step
     total = np.zeros(count)
     sos = _k_weighting(clip.rate)
@@ -171,10 +175,13 @@ def _k_weighting(rate: int) -> np.ndarray:
     return np.array([shelf, high_pass])
 
 
-def _moving_mean(steps: np.ndarray, n: int) -> np.ndarray:
+def _faded_mean(steps: np.ndarray, n: int, flat: float, every: int) -> np.ndarray:
+    """Weighted mean of n steps, moved on by `every` steps at a time. The middle
+    `flat` part of the window counts fully; the rest fades to zero as a cosine."""
     if len(steps) < n:
         return np.empty(0)
-    return np.lib.stride_tricks.sliding_window_view(steps, n).mean(axis=1)
+    window = signal.windows.tukey(2 * n + 1, 1 - flat)[1::2]  # at step centres
+    return np.convolve(steps, window / window.sum(), mode="valid")[::every]
 
 
 def _gate(power: np.ndarray, relative_lu: float) -> np.ndarray:
