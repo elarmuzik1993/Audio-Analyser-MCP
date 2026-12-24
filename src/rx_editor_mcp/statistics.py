@@ -1,0 +1,190 @@
+"""The values in RX's Waveform Statistics window.
+
+Definitions follow the RX 12 manual (pages 233-234), ITU-R BS.1770 and
+EBU Tech 3342. Audio is processed in blocks so long files fit in memory.
+"""
+
+import math
+
+import numpy as np
+from scipy import signal
+
+from .audio import Clip, RxError, load, to_db
+
+BLOCK = 1 << 20  # frames per block
+SINE_CREST_DB = 20 * math.log10(math.sqrt(2))  # AES-17: full-scale sine = 0 dB
+
+
+def waveform_statistics(
+    path: str, start: float = 0, end: float | None = None, rms_reference: str = "aes17"
+) -> dict:
+    if rms_reference not in ("aes17", "square"):
+        raise RxError("rms_reference must be aes17 or square.")
+    clip = load(path, start, end)
+    offset = SINE_CREST_DB if rms_reference == "aes17" else 0.0
+    return {
+        "file": path,
+        "sample_rate": clip.rate,
+        "start": clip.start,
+        "end": clip.end,
+        "duration": clip.end - clip.start,
+        "rms_reference": rms_reference,
+        "channels": [
+            _channel(clip.data[:, c], clip.rate, offset)
+            for c in range(clip.data.shape[1])
+        ],
+        "loudness": _loudness(clip),
+    }
+
+
+def _channel(x: np.ndarray, rate: int, rms_offset: float) -> dict:
+    sample_peak = max(float(x.max()), -float(x.min()))
+    true_peak, clipped = _true_peak(x, rate)
+    total = sum(float(np.sum(np.square(b))) for b in _blocks(x)) / len(x)
+    mean = sum(float(np.sum(b)) for b in _blocks(x)) / len(x)
+    low, high = _rms_range(x, rate)
+
+    def rms(power):
+        level = to_db(power, power=True) if power is not None else None
+        return None if level is None else level + rms_offset
+
+    return {
+        "true_peak_db": to_db(max(true_peak, sample_peak)),
+        "sample_peak_db": to_db(sample_peak),
+        "max_rms_db": rms(high),
+        "min_rms_db": rms(low),
+        "total_rms_db": rms(total),
+        "possibly_clipped_samples": clipped,
+        "dc_offset_percent": mean * 100,
+    }
+
+
+def _blocks(x: np.ndarray):
+    for i in range(0, len(x), BLOCK):
+        yield x[i : i + BLOCK].astype(np.float64)
+
+
+def _true_peak(x: np.ndarray, rate: int) -> tuple[float, int]:
+    """Highest oversampled level, and how many samples exceed full scale."""
+    up = 4 if rate < 96000 else 2 if rate < 192000 else 1
+    pad = 64
+    peak, clipped = 0.0, 0
+    for i in range(0, len(x), BLOCK):
+        before = min(pad, i)
+        size = min(BLOCK, len(x) - i)
+        block = x[i - before : i + size + pad].astype(np.float64)
+        if up > 1:
+            block = signal.resample_poly(block, up, 1)
+        # One row per original sample: itself and the points up to the next one.
+        points = np.abs(block[before * up : (before + size) * up]).reshape(size, up)
+        highest = points.max(axis=1)
+        peak = max(peak, float(highest.max()))
+        clipped += int(np.count_nonzero(highest > 1.0))
+    return peak, clipped
+
+
+def _rms_range(x: np.ndarray, rate: int) -> tuple[float | None, float | None]:
+    """Lowest and highest mean square under a 100 ms Hann window."""
+    window = signal.get_window("hann", round(rate * 0.1))
+    window /= window.sum()
+    n = len(window)
+    if len(x) < n:
+        return None, None
+    low, high = math.inf, 0.0
+    for i in range(0, len(x) - n + 1, BLOCK):
+        power = np.square(x[i : i + BLOCK + n - 1].astype(np.float64))
+        smooth = signal.oaconvolve(power, window, mode="valid")
+        # Rounding in the FFT leaves tiny values where there is only silence.
+        smooth[smooth < power.max() * 1e-14] = 0.0
+        low = min(low, float(smooth.min()))
+        high = max(high, float(smooth.max()))
+    return low, high
+
+
+def _loudness(clip: Clip) -> dict:
+    result = {
+        "max_momentary_lufs": None,
+        "max_short_term_lufs": None,
+        "integrated_lufs": None,
+        "loudness_range_lu": None,
+    }
+    if clip.data.shape[1] > 2:
+        result["note"] = (
+            "Loudness is only measured for mono and stereo, because the "
+            "channel layout of this file is unknown."
+        )
+        return result
+
+    steps = _step_power(clip)  # 100 ms each
+    momentary = _moving_mean(steps, 4)
+    short_term = _moving_mean(steps, 30)
+    if len(momentary):
+        result["max_momentary_lufs"] = _lufs(momentary.max())
+        gated = _gate(momentary, -10)
+        if len(gated):
+            result["integrated_lufs"] = _lufs(gated.mean())
+    if len(short_term):
+        result["max_short_term_lufs"] = _lufs(short_term.max())
+        gated = _gate(short_term, -20)
+        if len(gated):
+            low, high = np.percentile(10 * np.log10(gated), [10, 95])
+            result["loudness_range_lu"] = float(high - low)
+    return result
+
+
+def _step_power(clip: Clip) -> np.ndarray:
+    """K-weighted mean square of each full 100 ms step, summed over channels."""
+    step = round(clip.rate * 0.1)
+    count = len(clip.data) // step
+    total = np.zeros(count)
+    sos = _k_weighting(clip.rate)
+    per_block = max(1, BLOCK // step)
+    for c in range(clip.data.shape[1]):
+        state = np.zeros((len(sos), 2))
+        for k in range(0, count, per_block):
+            stop = min(k + per_block, count)
+            block = clip.data[k * step : stop * step, c].astype(np.float64)
+            y, state = signal.sosfilt(sos, block, zi=state)
+            total[k:stop] += np.square(y).reshape(-1, step).mean(axis=1)
+    return total
+
+
+def _k_weighting(rate: int) -> np.ndarray:
+    """BS.1770 pre-filter and high-pass, derived for any sample rate."""
+    k = math.tan(math.pi * 1681.974450955533 / rate)
+    q = 0.7071752369554196
+    vh = 10 ** (3.999843853973347 / 20)
+    vb = vh**0.4996667741545416
+    a0 = 1 + k / q + k * k
+    shelf = [
+        (vh + vb * k / q + k * k) / a0,
+        2 * (k * k - vh) / a0,
+        (vh - vb * k / q + k * k) / a0,
+        1,
+        2 * (k * k - 1) / a0,
+        (1 - k / q + k * k) / a0,
+    ]
+    k = math.tan(math.pi * 38.13547087602444 / rate)
+    q = 0.5003270373238773
+    a0 = 1 + k / q + k * k
+    high_pass = [1, -2, 1, 1, 2 * (k * k - 1) / a0, (1 - k / q + k * k) / a0]
+    return np.array([shelf, high_pass])
+
+
+def _moving_mean(steps: np.ndarray, n: int) -> np.ndarray:
+    if len(steps) < n:
+        return np.empty(0)
+    return np.lib.stride_tricks.sliding_window_view(steps, n).mean(axis=1)
+
+
+def _gate(power: np.ndarray, relative_lu: float) -> np.ndarray:
+    """Drop blocks below -70 LUFS, then those far below the average."""
+    loud = power[power > 10 ** ((-70 + 0.691) / 10)]
+    if not len(loud):
+        return loud
+    return loud[loud > loud.mean() * 10 ** (relative_lu / 10)]
+
+
+def _lufs(power: float) -> float | None:
+    level = to_db(float(power), power=True)
+    return None if level is None else level - 0.691

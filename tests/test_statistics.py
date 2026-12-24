@@ -1,0 +1,159 @@
+import numpy as np
+import pytest
+
+from rx_editor_mcp import statistics
+from rx_editor_mcp.audio import RxError
+from rx_editor_mcp.statistics import waveform_statistics
+
+LEVELS = [
+    "true_peak_db",
+    "sample_peak_db",
+    "max_rms_db",
+    "min_rms_db",
+    "total_rms_db",
+]
+LOUDNESS = [
+    "max_momentary_lufs",
+    "max_short_term_lufs",
+    "integrated_lufs",
+    "loudness_range_lu",
+]
+
+
+def near(x, tolerance=0.1):
+    return pytest.approx(x, abs=tolerance)
+
+
+def stereo(x):
+    return np.column_stack([x, x])
+
+
+@pytest.fixture
+def measure(make_wav):
+    def run(data, rate=48000, **options):
+        return waveform_statistics(str(make_wav("a.wav", data, rate)), **options)
+
+    return run
+
+
+def test_sine_levels(measure, sine):
+    x = sine(997, -20, 5)
+    aes = measure(x)["channels"][0]
+    square = measure(x, rms_reference="square")["channels"][0]
+    assert aes["sample_peak_db"] == near(-20)
+    assert aes["total_rms_db"] == near(-20)
+    assert square["total_rms_db"] == near(-23.01)
+
+
+def test_max_min_rms(measure, sine):
+    x = np.concatenate([sine(997, -10, 5), sine(997, -30, 5)])
+    c = measure(x)["channels"][0]
+    assert (c["max_rms_db"], c["min_rms_db"]) == (near(-10), near(-30))
+
+
+def test_true_peak_between_samples(measure, sine):
+    c = measure(sine(12000, 0, 1, phase=np.pi / 4))["channels"][0]
+    assert c["sample_peak_db"] == near(-3.01)
+    assert c["true_peak_db"] == near(0, 0.3)
+
+
+def test_clipped_count(measure, sine):
+    clean = measure(sine(997, -6, 1))["channels"][0]
+    hot = measure(1.5 * sine(997, 0, 1))["channels"][0]
+    assert clean["possibly_clipped_samples"] == 0
+    # A 1.5x sine is over full scale for 1 - 2*asin(1/1.5)/pi of the time. Each
+    # sample also covers the three points after it: 3/4 sample more per half-cycle.
+    over = 1 - 2 * np.arcsin(1 / 1.5) / np.pi
+    expected = 48000 * over + 0.75 * 2 * 997
+    assert hot["possibly_clipped_samples"] == pytest.approx(expected, rel=0.01)
+
+
+def test_dc_offset(measure, sine):
+    c = measure(sine(997, -20, 5) + 0.01)["channels"][0]
+    assert c["dc_offset_percent"] == near(1.0, 0.01)
+
+
+@pytest.mark.parametrize("rate", [44100, 48000, 96000])
+def test_loudness_reference(measure, sine, rate):
+    result = measure(stereo(sine(1000, -23, 20, rate)), rate)["loudness"]
+    assert result["integrated_lufs"] == near(-23)
+    assert result["max_momentary_lufs"] == near(-23)
+    assert result["max_short_term_lufs"] == near(-23)
+
+
+def test_loudness_weighting_reduces_bass(measure, sine):
+    # BS.1770's high-pass stage: 40 Hz reads several dB quieter than 1 kHz.
+    bass = measure(stereo(sine(40, -23, 10)))["loudness"]["integrated_lufs"]
+    assert -31 < bass < -27
+
+
+def test_gating(measure, sine):
+    x = np.concatenate([sine(1000, -23, 20), np.zeros(20 * 48000)])
+    assert measure(stereo(x))["loudness"]["integrated_lufs"] == near(-23)
+
+
+def test_loudness_range(measure, sine):
+    x = np.concatenate([sine(1000, -20, 20), sine(1000, -30, 20)])
+    assert measure(stereo(x))["loudness"]["loudness_range_lu"] == near(10, 1)
+
+
+def test_silence(measure):
+    result = measure(np.zeros(5 * 48000))
+    c = result["channels"][0]
+    assert [c[k] for k in LEVELS] == [None] * 5
+    assert c["possibly_clipped_samples"] == 0
+    assert c["dc_offset_percent"] == 0
+    assert [result["loudness"][k] for k in LOUDNESS] == [None] * 4
+
+
+def test_silent_passage_has_no_minimum(measure, sine):
+    x = np.concatenate([sine(997, -10, 2), np.zeros(2 * 48000)])
+    assert measure(x)["channels"][0]["min_rms_db"] is None
+
+
+def test_too_short(measure, sine):
+    result = measure(sine(997, -20, 0.2))
+    assert result["channels"][0]["sample_peak_db"] == near(-20)
+    assert [result["loudness"][k] for k in LOUDNESS] == [None] * 4
+
+
+def test_shorter_than_rms_window(measure, sine):
+    c = measure(sine(997, -20, 0.05))["channels"][0]
+    assert (c["max_rms_db"], c["min_rms_db"]) == (None, None)
+    assert c["total_rms_db"] == near(-20)
+
+
+def test_channels_separate(measure, sine):
+    x = np.column_stack([sine(997, -10, 2), sine(997, -20, 2)])
+    left, right = measure(x)["channels"]
+    assert (left["total_rms_db"], right["total_rms_db"]) == (near(-10), near(-20))
+
+
+def test_more_than_two_channels(measure, sine):
+    x = np.column_stack([sine(997, -20, 5)] * 6)
+    result = measure(x)
+    assert len(result["channels"]) == 6
+    assert result["loudness"]["integrated_lufs"] is None
+    assert "channel layout" in result["loudness"]["note"]
+
+
+def test_range(measure, sine):
+    x = np.concatenate([sine(997, -10, 5), sine(997, -30, 5)])
+    result = measure(x, start=6, end=9)
+    assert (result["start"], result["end"], result["duration"]) == (6, 9, 3)
+    assert result["channels"][0]["total_rms_db"] == near(-30)
+
+
+def test_bad_reference(measure, sine):
+    with pytest.raises(RxError, match="aes17 or square"):
+        measure(sine(997, -20, 1), rms_reference="x")
+
+
+def test_blocks_do_not_change_results(measure, monkeypatch):
+    x = np.random.default_rng(1).normal(0, 0.3, (5 * 48000, 2))
+    whole = measure(x)
+    monkeypatch.setattr(statistics, "BLOCK", 10_000)
+    small = measure(x)
+    for a, b in zip(whole["channels"], small["channels"]):
+        assert a == pytest.approx(b, abs=1e-6)
+    assert whole["loudness"] == pytest.approx(small["loudness"], abs=1e-6)
