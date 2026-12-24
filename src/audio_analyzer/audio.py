@@ -11,6 +11,8 @@ import soundfile as sf
 MAX_VALUES = 400_000_000
 # Frames read around a range, so filters don't see a jump where it was cut.
 CONTEXT = 64
+# Seconds an MP3's stated length may be off, since many files only allow a guess.
+MP3_SLACK = 0.5
 MPEG1_KBPS = (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
 MPEG2_KBPS = (8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
 
@@ -63,19 +65,24 @@ def _read(f: sf.SoundFile, start: float, end: float | None) -> Clip:
         raise AudioError(
             "That is too much audio to measure at once. Pass a shorter start and end."
         )
-    if f.format == "MP3" and _mp3_seconds(Path(f.name)) > duration + 0.5:
+    music = _mp3_seconds(Path(f.name)) if f.format == "MP3" else duration
+    if music > duration + MP3_SLACK:
         raise AudioError(
             "This MP3 doesn't store its length correctly, so part of it would be "
             "missed. Open it in RX, export it as WAV and use that file."
         )
     lead = min(CONTEXT, first)
-    try:
-        f.seek(first - lead)
-        padded = f.read(lead + last - first + CONTEXT, "float32", always_2d=True)
-    except sf.LibsndfileError:
-        padded = np.empty((0, f.channels), np.float32)
+    count = lead + last - first + CONTEXT
+    padded = _frames(f, first - lead, count)
+    if not len(padded):
+        # The reader gives up on data after the music, so stop where that begins.
+        padded = _frames(f, first - lead, round(music * rate) - (first - lead))
     data = padded[lead : lead + last - first]
-    if len(data) < last - first:
+    missing = last - first - len(data)
+    if len(data) and 0 < missing <= MP3_SLACK * rate and f.format == "MP3":
+        # The length was a guess that counted tags after the music. This is the end.
+        end = duration = (first + len(data)) / rate
+    elif missing:
         raise AudioError(
             f"The file ends early: audio is missing before {end:.1f} s. It may be "
             "damaged or incomplete. An earlier range may still work."
@@ -83,6 +90,15 @@ def _read(f: sf.SoundFile, start: float, end: float | None) -> Clip:
     if not np.isfinite(padded).all():
         raise AudioError("The file contains invalid samples (NaN or infinity).")
     return Clip(data, rate, start, end, duration, padded, lead)
+
+
+def _frames(f: sf.SoundFile, first: int, count: int) -> np.ndarray:
+    """Up to count frames, or none if the file can't be read there."""
+    try:
+        f.seek(first)
+        return f.read(max(0, count), "float32", always_2d=True)
+    except sf.LibsndfileError:
+        return np.empty((0, f.channels), np.float32)
 
 
 def _mp3_seconds(file: Path) -> float:

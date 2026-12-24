@@ -128,6 +128,33 @@ def test_mp3_without_length(tmp_path):
         load(str(path))
 
 
+def test_mp3_with_extra_data_at_the_end(tmp_path, sine):
+    # No stored length, and a trailing tag: the guessed length is 0.1 s too long.
+    path = tmp_path / "a.mp3"
+    with sf.SoundFile(
+        path,
+        "w",
+        48000,
+        1,
+        "MPEG_LAYER_III",
+        format="MP3",
+        bitrate_mode="CONSTANT",
+        compression_level=0.0,
+    ) as f:
+        f.write(sine(440, -6, 10))
+    whole = path.read_bytes()
+    tag = max(whole.find(b"Xing"), whole.find(b"Info"))
+    music = whole[whole.index(whole[:2], tag) :]
+    path.write_bytes(music)
+    real = load(str(path)).duration
+    path.write_bytes(music + b"\0" * (len(music) // 100))
+    clip = load(str(path))
+    assert clip.duration == clip.end == pytest.approx(real, abs=0.001)
+    assert len(clip.data) == round(real * clip.rate)
+    with pytest.raises(AudioError, match="ends early"):
+        load(str(path), real + 0.05)
+
+
 def test_to_db():
     assert to_db(1.0) == 0
     assert to_db(0.1) == pytest.approx(-20)
