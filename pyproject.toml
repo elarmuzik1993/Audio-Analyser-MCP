@@ -11,6 +11,9 @@ dependencies = [
     "soundfile>=0.13",
 ]
 
+[project.scripts]
+rx-editor-mcp = "rx_editor_mcp.server:main"
+
 [dependency-groups]
 dev = ["pytest>=8"]
 

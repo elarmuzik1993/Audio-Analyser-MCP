@@ -1,0 +1,87 @@
+"""MCP server: measure and export files from the RX 12 Audio Editor."""
+
+from typing import Literal
+
+from mcp.server.fastmcp import FastMCP
+from mcp.types import ToolAnnotations
+
+from . import export as _export
+from . import spectrum as _spectrum
+from . import statistics as _statistics
+
+server = FastMCP(
+    "rx-editor",
+    instructions=(
+        "Measures saved audio files the way the iZotope RX 12 Audio Editor does. "
+        "It can't see RX itself: unsaved edits, the current selection and open "
+        "module settings are not visible, so ask the user to save or export from "
+        "RX first. Times are seconds from the start of the file. A null level "
+        "means silence, or a range too short to measure."
+    ),
+)
+READ_ONLY = ToolAnnotations(readOnlyHint=True, openWorldHint=False)
+NEW_FILE = ToolAnnotations(
+    readOnlyHint=False, destructiveHint=False, openWorldHint=False
+)
+
+
+@server.tool(annotations=READ_ONLY)
+def waveform_statistics(
+    path: str,
+    start: float = 0,
+    end: float | None = None,
+    rms_reference: Literal["aes17", "square"] = "aes17",
+) -> dict:
+    """Measure the values shown in RX's Waveform Statistics window.
+
+    Per channel: true peak, sample peak, max/min/total RMS, possibly clipped
+    samples and DC offset. Overall: momentary, short-term and integrated loudness,
+    and loudness range. Reads WAV, AIFF, FLAC or MP3, whole or from start to end.
+    rms_reference matches RX's "Calculate RMS using AES-17" preference: aes17 when
+    it is on, square when it is off.
+    """
+    return _statistics.waveform_statistics(path, start, end, rms_reference)
+
+
+@server.tool(annotations=READ_ONLY)
+def spectrum(
+    path: str,
+    start: float = 0,
+    end: float | None = None,
+    fft_size: int = 16384,
+    peaks: int = 10,
+) -> dict:
+    """Measure the average spectrum, like RX's Spectrum Analyzer on a selection.
+
+    Per channel: the highest level in each 1/3-octave band, and the strongest
+    peaks with exact frequency, level and nearest note. A full-scale sine reads
+    0 dB. fft_size is a power of two from 1024 to 65536; larger separates close
+    frequencies better.
+    """
+    return _spectrum.spectrum(path, start, end, fft_size, peaks)
+
+
+@server.tool(annotations=NEW_FILE)
+def export_audio(
+    path: str,
+    format: Literal["wav", "flac", "mp3"],
+    name: str | None = None,
+    start: float = 0,
+    end: float | None = None,
+) -> dict:
+    """Convert a saved audio file to a new 24-bit WAV, 24-bit FLAC or 320 kbps MP3.
+
+    Use only when the user asks for an export. The new file goes to
+    Music/RX MCP Exports; nothing is overwritten and the source is not changed.
+    name is a plain file name and defaults to the source's. Tell the user if
+    clipped_samples is above 0: those samples were over full scale and were cut.
+    """
+    return _export.export_audio(path, format, name, start, end)
+
+
+def main() -> None:
+    server.run()
+
+
+if __name__ == "__main__":
+    main()
