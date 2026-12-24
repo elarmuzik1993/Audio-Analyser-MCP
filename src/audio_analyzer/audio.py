@@ -15,7 +15,7 @@ MPEG1_KBPS = (32, 40, 48, 56, 64, 80, 96, 112, 128, 160, 192, 224, 256, 320)
 MPEG2_KBPS = (8, 16, 24, 32, 40, 48, 56, 64, 80, 96, 112, 128, 144, 160)
 
 
-class RxError(Exception):
+class AudioError(Exception):
     """A problem to explain to the user as is."""
 
 
@@ -33,38 +33,38 @@ class Clip:
 def load(path: str, start: float = 0, end: float | None = None) -> Clip:
     file = Path(path).expanduser()
     if not file.is_file():
-        raise RxError(f"File not found: {path}")
+        raise AudioError(f"File not found: {path}")
     if file.suffix.lower() == ".rxdoc":
-        raise RxError(
+        raise AudioError(
             "RX documents can only be opened in RX. Export the file as WAV first."
         )
     try:
         with sf.SoundFile(file) as f:
             return _read(f, start, end)
     except sf.LibsndfileError as e:
-        raise RxError(f"Can't read this as audio: {path}") from e
+        raise AudioError(f"Can't read this as audio: {path}") from e
 
 
 def _read(f: sf.SoundFile, start: float, end: float | None) -> Clip:
     rate = f.samplerate
     duration = f.frames / rate
     if not f.frames:
-        raise RxError("The file has no audio in it.")
+        raise AudioError("The file has no audio in it.")
     if end is None or end > duration:
         end = duration
     first = round(start * rate) if math.isfinite(start) else -1
     last = round(end * rate) if math.isfinite(end) else -1
     if not 0 <= first < last:
-        raise RxError(
+        raise AudioError(
             "Start must come before end, and both must be inside the file, "
             f"which is {duration:.3f} s long."
         )
     if (last - first) * f.channels > MAX_VALUES:
-        raise RxError(
+        raise AudioError(
             "That is too much audio to measure at once. Pass a shorter start and end."
         )
     if f.format == "MP3" and _mp3_seconds(Path(f.name)) > duration + 0.5:
-        raise RxError(
+        raise AudioError(
             "This MP3 doesn't store its length correctly, so part of it would be "
             "missed. Open it in RX, export it as WAV and use that file."
         )
@@ -76,12 +76,12 @@ def _read(f: sf.SoundFile, start: float, end: float | None) -> Clip:
         padded = np.empty((0, f.channels), np.float32)
     data = padded[lead : lead + last - first]
     if len(data) < last - first:
-        raise RxError(
+        raise AudioError(
             f"The file ends early: audio is missing before {end:.1f} s. It may be "
             "damaged or incomplete. An earlier range may still work."
         )
     if not np.isfinite(padded).all():
-        raise RxError("The file contains invalid samples (NaN or infinity).")
+        raise AudioError("The file contains invalid samples (NaN or infinity).")
     return Clip(data, rate, start, end, duration, padded, lead)
 
 

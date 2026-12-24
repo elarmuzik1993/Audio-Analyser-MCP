@@ -1,8 +1,8 @@
 import numpy as np
 import pytest
 
-from rx_editor_mcp.audio import RxError
-from rx_editor_mcp.spectrum import spectrum
+from audio_analyzer.audio import AudioError
+from audio_analyzer.spectrum import spectrum
 
 
 @pytest.fixture
@@ -71,13 +71,13 @@ def test_short_clip(measure, sine):
 
 
 def test_too_short(measure, sine):
-    with pytest.raises(RxError, match="too short"):
+    with pytest.raises(AudioError, match="too short"):
         measure(sine(440, -12, 0.02))
 
 
 @pytest.mark.parametrize("size", [1000, 512, 131072])
 def test_bad_fft_size(measure, sine, size):
-    with pytest.raises(RxError, match="power of two from 1024 to 65536"):
+    with pytest.raises(AudioError, match="power of two from 1024 to 65536"):
         measure(sine(440, -12, 1), fft_size=size)
 
 
@@ -122,7 +122,7 @@ def test_strongest_peak_survives_a_limit_of_one(measure, sine):
 
 @pytest.mark.parametrize("peaks", [0, -1, 101])
 def test_bad_peaks(measure, sine, peaks):
-    with pytest.raises(RxError, match="peaks must be from 1 to 100"):
+    with pytest.raises(AudioError, match="peaks must be from 1 to 100"):
         measure(sine(440, -12, 1), peaks=peaks)
 
 

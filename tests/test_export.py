@@ -4,9 +4,9 @@ import numpy as np
 import pytest
 import soundfile as sf
 
-from rx_editor_mcp import export
-from rx_editor_mcp.audio import RxError
-from rx_editor_mcp.export import export_audio
+from audio_analyzer import export
+from audio_analyzer.audio import AudioError
+from audio_analyzer.export import export_audio
 
 
 @pytest.fixture(autouse=True)
@@ -89,20 +89,20 @@ def test_custom_name(make_wav, sine):
 )
 def test_bad_names(make_wav, sine, out, name):
     source = str(make_wav("Song.wav", sine(440, -6, 1)))
-    with pytest.raises(RxError) as e:
+    with pytest.raises(AudioError) as e:
         export_audio(source, "wav", name)
     assert str(e.value) == 'Use a plain file name without \\ / : * ? " < > |.'
     assert not out.exists()
 
 
 def test_bad_format(make_wav, sine):
-    with pytest.raises(RxError, match="wav, flac or mp3"):
+    with pytest.raises(AudioError, match="wav, flac or mp3"):
         export_audio(str(make_wav("Song.wav", sine(440, -6, 1))), "ogg")
 
 
 def test_mp3_multichannel(make_wav, sine):
     source = make_wav("Song.wav", np.column_stack([sine(440, -6, 1)] * 6))
-    with pytest.raises(RxError) as e:
+    with pytest.raises(AudioError) as e:
         export_audio(str(source), "mp3")
     assert str(e.value) == "MP3 supports mono or stereo only."
 
@@ -114,6 +114,6 @@ def test_failed_write(make_wav, sine, out, monkeypatch):
         raise OSError("disk full")
 
     monkeypatch.setattr(sf.SoundFile, "write", fail)
-    with pytest.raises(RxError, match="disk full"):
+    with pytest.raises(AudioError, match="disk full"):
         export_audio(source, "wav")
     assert list(out.iterdir()) == []

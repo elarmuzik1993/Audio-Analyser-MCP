@@ -1,9 +1,9 @@
 import numpy as np
 import pytest
 
-from rx_editor_mcp import statistics
-from rx_editor_mcp.audio import RxError
-from rx_editor_mcp.statistics import waveform_statistics
+from audio_analyzer import statistics
+from audio_analyzer.audio import AudioError
+from audio_analyzer.statistics import waveform_statistics
 
 LEVELS = [
     "true_peak_db",
@@ -163,7 +163,7 @@ def test_range_ignores_clipping_outside_it(measure, sine):
 
 
 def test_bad_reference(measure, sine):
-    with pytest.raises(RxError, match="aes17 or square"):
+    with pytest.raises(AudioError, match="aes17 or square"):
         measure(sine(997, -20, 1), rms_reference="x")
 
 

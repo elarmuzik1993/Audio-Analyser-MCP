@@ -5,7 +5,7 @@ import math
 import numpy as np
 from scipy import signal
 
-from .audio import RxError, load, to_db
+from .audio import AudioError, load, to_db
 
 SIZES = [2**n for n in range(10, 17)]
 BATCH = 64  # FFTs at a time
@@ -25,12 +25,12 @@ def spectrum(
     peaks: int = 10,
 ) -> dict:
     if fft_size not in SIZES:
-        raise RxError("fft_size must be a power of two from 1024 to 65536.")
+        raise AudioError("fft_size must be a power of two from 1024 to 65536.")
     if not 1 <= peaks <= 100:
-        raise RxError("peaks must be from 1 to 100.")
+        raise AudioError("peaks must be from 1 to 100.")
     clip = load(path, start, end)
     if len(clip.data) < SIZES[0]:
-        raise RxError(
+        raise AudioError(
             f"The range is too short: a spectrum needs at least {SIZES[0]} samples."
         )
     size = max(n for n in SIZES if n <= min(fft_size, len(clip.data)))

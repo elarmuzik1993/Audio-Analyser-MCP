@@ -9,7 +9,7 @@ import math
 import numpy as np
 from scipy import signal
 
-from .audio import CONTEXT, Clip, RxError, load, to_db
+from .audio import CONTEXT, Clip, AudioError, load, to_db
 
 BLOCK = 1 << 20  # frames per block
 SINE_CREST_DB = 20 * math.log10(math.sqrt(2))  # AES-17: full-scale sine = 0 dB
@@ -19,7 +19,7 @@ def waveform_statistics(
     path: str, start: float = 0, end: float | None = None, rms_reference: str = "aes17"
 ) -> dict:
     if rms_reference not in ("aes17", "square"):
-        raise RxError("rms_reference must be aes17 or square.")
+        raise AudioError("rms_reference must be aes17 or square.")
     clip = load(path, start, end)
     offset = SINE_CREST_DB if rms_reference == "aes17" else 0.0
     return {

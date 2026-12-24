@@ -1,7 +1,7 @@
 [project]
-name = "rx-editor-mcp"
+name = "audio-analyzer"
 version = "0.1.0"
-description = "Measure and export audio files from the iZotope RX 12 Audio Editor"
+description = "Measure and convert audio files from Claude"
 requires-python = ">=3.13"
 dependencies = [
     "defusedxml>=0.7",
@@ -12,7 +12,7 @@ dependencies = [
 ]
 
 [project.scripts]
-rx-editor-mcp = "rx_editor_mcp.server:main"
+audio-analyzer = "audio_analyzer.server:main"
 
 [dependency-groups]
 dev = ["pytest>=8"]
@@ -22,7 +22,7 @@ requires = ["hatchling"]
 build-backend = "hatchling.build"
 
 [tool.hatch.build.targets.wheel]
-packages = ["src/rx_editor_mcp"]
+packages = ["src/audio_analyzer"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

@@ -1,4 +1,4 @@
-"""MCP server: measure and export files from the RX 12 Audio Editor."""
+"""MCP server: measure and convert audio files."""
 
 from typing import Literal
 
@@ -10,7 +10,7 @@ from . import spectrum as _spectrum
 from . import statistics as _statistics
 
 server = FastMCP(
-    "rx-editor",
+    "audio-analyzer",
     instructions=(
         "Measures saved audio files the way the iZotope RX 12 Audio Editor does. "
         "It can't see RX itself: unsaved edits, the current selection and open "
@@ -73,7 +73,7 @@ def export_audio(
     """Convert a saved audio file to a new 24-bit WAV, 24-bit FLAC or 320 kbps MP3.
 
     Use only when the user asks for an export. The new file goes to
-    Music/RX MCP Exports; nothing is overwritten and the source is not changed.
+    Music/Audio Analyzer Exports; nothing is overwritten and the source is not changed.
     name is a plain file name and defaults to the source's. Tell the user if
     clipped_samples is above 0: those samples were over full scale and were cut.
     """

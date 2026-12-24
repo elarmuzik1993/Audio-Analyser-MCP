@@ -9,9 +9,9 @@ import numpy as np
 import soundfile as sf
 from scipy import signal
 
-from .audio import RxError, load
+from .audio import AudioError, load
 
-EXPORT_DIR = Path.home() / "Music" / "RX MCP Exports"
+EXPORT_DIR = Path.home() / "Music" / "Audio Analyzer Exports"
 BLOCK = 1 << 20  # frames per write
 FULL_SCALE = 1 << 23  # 24-bit
 
@@ -39,13 +39,13 @@ def export_audio(
     end: float | None = None,
 ) -> dict:
     if format not in FORMATS:
-        raise RxError("format must be wav, flac or mp3.")
+        raise AudioError("format must be wav, flac or mp3.")
     stem = _stem(Path(path).stem if name is None else name, format)
     clip = load(path, start, end)
     data, rate = clip.data, clip.rate
     if format == "mp3":
         if data.shape[1] > 2:
-            raise RxError("MP3 supports mono or stereo only.")
+            raise AudioError("MP3 supports mono or stereo only.")
         if rate not in MP3_RATES:
             data, rate = _resample(data, rate)
 
@@ -55,7 +55,7 @@ def export_audio(
         clipped = _write(temporary, data, rate, format)
         target = _publish(temporary, stem, format)
     except (OSError, sf.LibsndfileError) as e:
-        raise RxError(f"Could not write the export: {e}") from e
+        raise AudioError(f"Could not write the export: {e}") from e
     finally:
         temporary.unlink(missing_ok=True)
     return {
@@ -77,7 +77,7 @@ def _stem(name: str, format: str) -> str:
         or re.search(r'[\\/:*?"<>|\x00-\x1f]', stem)
         or RESERVED.fullmatch(stem)
     ):
-        raise RxError('Use a plain file name without \\ / : * ? " < > |.')
+        raise AudioError('Use a plain file name without \\ / : * ? " < > |.')
     return stem
 
 

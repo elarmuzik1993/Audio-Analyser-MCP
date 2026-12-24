@@ -8,8 +8,8 @@ from mcp import ClientSession, StdioServerParameters
 from mcp.client.stdio import stdio_client
 from mcp.shared.memory import create_connected_server_and_client_session
 
-from rx_editor_mcp import export
-from rx_editor_mcp.server import server
+from audio_analyzer import export
+from audio_analyzer.server import server
 
 TOOLS = {"waveform_statistics", "spectrum", "export_audio"}
 
@@ -81,7 +81,7 @@ def test_error_reaches_claude():
 def test_runs_as_a_program():
     async def run():
         program = StdioServerParameters(
-            command=sys.executable, args=["-m", "rx_editor_mcp.server"]
+            command=sys.executable, args=["-m", "audio_analyzer.server"]
         )
         async with stdio_client(program) as streams:
             async with ClientSession(*streams) as session:
