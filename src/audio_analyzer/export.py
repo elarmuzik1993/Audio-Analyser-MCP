@@ -197,6 +197,13 @@ def _publish(temporary: Path, stem: str, format: str) -> Path:
         suffix = "" if n == 1 else f" ({n})"
         target = EXPORT_DIR / f"{stem}{suffix}.{format}"
         try:
-            return temporary.rename(target)  # on Windows, fails if target exists
+            # Claims the name first: outside Windows, a rename replaces what is there.
+            target.touch(exist_ok=False)
         except FileExistsError:
             n += 1
+            continue
+        try:
+            return temporary.replace(target)
+        except OSError:
+            target.unlink(missing_ok=True)
+            raise

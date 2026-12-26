@@ -58,6 +58,28 @@ def test_never_overwrites(make_wav, sine):
     assert first.read_bytes() == before
 
 
+def test_exporting_an_export_keeps_it(make_wav, sine):
+    first = Path(
+        export_audio(str(make_wav("Song.wav", sine(440, -6, 1))), "wav")["path"]
+    )
+    before = first.read_bytes()
+    second = Path(export_audio(str(first), "wav", bit_depth=16)["path"])
+    assert second.name == "Song (2).wav"
+    assert first.read_bytes() == before
+
+
+def test_failed_move_leaves_nothing(make_wav, sine, out, monkeypatch):
+    source = str(make_wav("Song.wav", sine(440, -6, 1)))
+
+    def fail(*args):
+        raise OSError("file in use")
+
+    monkeypatch.setattr(Path, "replace", fail)
+    with pytest.raises(AudioError, match="file in use"):
+        export_audio(source, "wav")
+    assert list(out.iterdir()) == []
+
+
 def test_source_untouched(make_wav, sine):
     source = make_wav("Song.wav", sine(440, -6, 1))
     before = source.read_bytes()

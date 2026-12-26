@@ -3,6 +3,8 @@ name = "audio-analyzer"
 version = "0.1.0"
 description = "Measure and convert audio files from Claude"
 requires-python = ">=3.13"
+license = "GPL-3.0-only"
+license-files = ["LICENSE"]
 dependencies = [
     "defusedxml>=0.7",
     "mcp>=1.9,<2",
