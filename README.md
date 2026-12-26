@@ -62,3 +62,7 @@ claude mcp add --scope user audio-analyzer -- uv run --directory <this folder> a
 ```powershell
 bash scripts/verify.sh
 ```
+
+## License
+
+[GNU General Public License v3.0](LICENSE)
